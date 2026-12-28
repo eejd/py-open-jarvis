@@ -1107,9 +1107,11 @@ async def _handle_stream(
 async def list_models(request: Request) -> ModelListResponse:
     """List selectable engine models for the installed-model picker.
 
-    Direct cloud models live in the Cloud Models tab. Models advertised by a
-    configured LiteLLM engine remain here because LiteLLM owns their routing
-    and may use provider-qualified IDs that resemble OpenRouter IDs.
+    Direct cloud models live in the Cloud Models tab, except the one the server
+    was started with: the browser UI cannot send a message until a listed model
+    is selected. Models advertised by a configured LiteLLM engine remain here
+    because LiteLLM owns their routing and may use provider-qualified IDs that
+    resemble OpenRouter IDs.
     """
     from openjarvis.server.cloud_router import is_cloud_model, list_local_models
 
@@ -1126,6 +1128,17 @@ async def list_models(request: Request) -> ModelListResponse:
     ]
     if not model_ids:
         model_ids = await list_local_models()
+
+    # Any ID with a slash counts as a cloud model here, so also check the owner: a
+    # local "org/model" must not be offered, because sending would reach OpenRouter.
+    # The cloud engine does not advertise every OpenRouter model (owner is None).
+    active_model = getattr(request.app.state, "model", "")
+    if active_model and is_cloud_model(active_model) and active_model not in model_ids:
+        owner = _engine_key_for_model(engine, active_model)
+        if owner == "cloud" or (
+            owner is None and active_model.startswith("openrouter/")
+        ):
+            model_ids = [active_model, *model_ids]
 
     # Keep embed-only models out of the chat model picker. They still work for
     # memory/retrieval via the embedder path; putting them in /v1/models made
