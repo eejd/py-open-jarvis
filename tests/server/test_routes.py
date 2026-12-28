@@ -1573,22 +1573,54 @@ class TestModelsEndpoint:
         assert [item["id"] for item in resp.json()["data"]] == [model]
         assert resp.json()["data"][0]["owned_by"] == "litellm"
 
-    @pytest.mark.parametrize("local_models", [[], ["qwen3:8b"]])
-    def test_active_cloud_model_is_listed_first(self, local_models):
-        """The browser UI selects the first listed model and needs at least one."""
-        model = "openrouter/google/gemma-4-26b-a4b-it"
-        engine = _make_engine(models=["openrouter/auto", *local_models])
-        engine.engine_id = "cloud"
-        app = create_app(engine, model, engine_name="cloud", config=_test_config())
+    @staticmethod
+    def _listed(engines, active_model):
+        """IDs listed by a server that combines *engines* (key -> model IDs)."""
+        from openjarvis.engine.multi import MultiEngine
 
+        entries = []
+        for key, models in engines.items():
+            engine = _make_engine()
+            engine.engine_id = key
+            engine.list_models.return_value = models
+            entries.append((key, engine))
+        engine = entries[0][1] if len(entries) == 1 else MultiEngine(entries)
+        app = create_app(engine, active_model, config=_test_config())
         with patch(
             "openjarvis.server.cloud_router.list_local_models",
             new_callable=AsyncMock,
             return_value=[],
         ):
             resp = TestClient(app).get("/v1/models")
+        return [item["id"] for item in resp.json()["data"]]
 
-        assert [item["id"] for item in resp.json()["data"]] == [model, *local_models]
+    @pytest.mark.parametrize(
+        ("engines", "expected_local"),
+        [
+            ({"cloud": ["openrouter/auto"]}, []),
+            ({"cloud": ["openrouter/auto"], "ollama": ["qwen3:8b"]}, ["qwen3:8b"]),
+        ],
+    )
+    def test_active_cloud_model_is_listed_first(self, engines, expected_local):
+        """The browser UI selects the first listed model and needs at least one."""
+        model = "openrouter/google/gemma-4-26b-a4b-it"
+        assert self._listed(engines, model) == [model, *expected_local]
+
+    @pytest.mark.parametrize(
+        "engines",
+        [
+            {"lmstudio": ["google/gemma-3-4b"]},
+            {"lmstudio": ["google/gemma-3-4b"], "cloud": ["openrouter/auto"]},
+            {"lmstudio": [], "cloud": ["openrouter/auto"]},
+        ],
+        ids=["alone", "with-cloud", "local-engine-down"],
+    )
+    def test_active_local_model_with_a_slash_is_not_offered(self, engines):
+        """Selecting it in the browser would send a local chat to OpenRouter."""
+        assert "google/gemma-3-4b" not in self._listed(engines, "google/gemma-3-4b")
+
+    def test_active_local_model_is_listed_once(self):
+        assert self._listed({"ollama": ["qwen3:8b"]}, "qwen3:8b") == ["qwen3:8b"]
 
     def test_litellm_provider_model_streams_through_active_engine(self):
         """A LiteLLM ``provider/model`` ID must not bypass its engine."""
