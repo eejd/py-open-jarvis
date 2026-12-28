@@ -1573,6 +1573,23 @@ class TestModelsEndpoint:
         assert [item["id"] for item in resp.json()["data"]] == [model]
         assert resp.json()["data"][0]["owned_by"] == "litellm"
 
+    @pytest.mark.parametrize("local_models", [[], ["qwen3:8b"]])
+    def test_active_cloud_model_is_listed_first(self, local_models):
+        """The browser UI selects the first listed model and needs at least one."""
+        model = "openrouter/google/gemma-4-26b-a4b-it"
+        engine = _make_engine(models=["openrouter/auto", *local_models])
+        engine.engine_id = "cloud"
+        app = create_app(engine, model, engine_name="cloud", config=_test_config())
+
+        with patch(
+            "openjarvis.server.cloud_router.list_local_models",
+            new_callable=AsyncMock,
+            return_value=[],
+        ):
+            resp = TestClient(app).get("/v1/models")
+
+        assert [item["id"] for item in resp.json()["data"]] == [model, *local_models]
+
     def test_litellm_provider_model_streams_through_active_engine(self):
         """A LiteLLM ``provider/model`` ID must not bypass its engine."""
         model = "groq/llama-3.3-70b-versatile"
